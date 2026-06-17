@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Control de Combustible - Las Palmas</title>
+    <link rel="stylesheet" href="../static/css/estilo.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <div class="header-left">
+                    <h1><i class="fas fa-gas-pump"></i> Las Palmas</h1>
+                    <span class="badge">Sistema de Control</span>
+                </div>
+                <div class="header-right">
+                    <span class="fecha-actual" id="fechaActual"></span>
+                </div>
+            </div>
+            <div class="sub-header">
+                <span><i class="fas fa-utensils"></i> Estación de Servicio</span>
+                <span><i class="fas fa-clock"></i> Atención 24/7</span>
+            </div>
+        </header>
+
+        <!-- Tabs de Navegación -->
+        <div class="tabs">
+            <button class="tab-btn active" data-tab="principal">
+                <i class="fas fa-camera"></i> Identificar Placa
+            </button>
+            <button class="tab-btn" data-tab="historial">
+                <i class="fas fa-history"></i> Historial
+            </button>
+            <button class="tab-btn" data-tab="estadisticas">
+                <i class="fas fa-chart-bar"></i> Estadísticas
+            </button>
+            <button class="tab-btn" data-tab="busqueda">
+                <i class="fas fa-search"></i> Buscar
+            </button>
+        </div>
+
+        <!-- TAB 1: Identificar Placa -->
+        <div id="tab-principal" class="tab-content active">
+            <div class="main-panel">
+                <!-- Columna Izquierda: Subida -->
+                <div class="card upload-card">
+                    <h2><i class="fas fa-upload"></i> Subir Imagen</h2>
+                    
+                    <div class="upload-area" id="uploadArea">
+                        <div class="upload-placeholder" id="uploadPlaceholder">
+                            <i class="fas fa-camera fa-3x"></i>
+                            <p><strong>Haz clic o arrastra</strong> una imagen de la placa</p>
+                            <small>Formatos: JPG, PNG, BMP (máx. 16MB)</small>
+                        </div>
+                        <img id="preview" class="preview-oculto" alt="Vista previa">
+                        <input type="file" id="fileInput" accept="image/*" style="display:none">
+                    </div>
+
+                    <div class="upload-actions">
+                        <button class="btn btn-primario" id="btnProcesar" disabled>
+                            <i class="fas fa-robot"></i> Identificar Placa
+                        </button>
+                        <button class="btn btn-secundario" id="btnLimpiarUpload">
+                            <i class="fas fa-trash"></i> Limpiar
+                        </button>
+                    </div>
+
+                    <!-- Estado de Carga -->
+                    <div id="estadoCarga" class="estado-carga" style="display:none">
+                        <div class="spinner"></div>
+                        <p>Procesando imagen con IA...</p>
+                        <small>Esto puede tomar unos segundos</small>
+                    </div>
+                </div>
+
+                <!-- Columna Derecha: Resultados -->
+                <div class="card resultado-card" id="resultadoCard" style="display:none">
+                    <h2><i class="fas fa-clipboard-check"></i> Resultado</h2>
+                    
+                    <!-- Placa Detectada -->
+                    <div class="placa-detectada">
+                        <span class="etiqueta"><i class="fas fa-id-card"></i> Placa Detectada</span>
+                        <div class="placa-numero" id="placaNumero">---</div>
+                    </div>
+
+                    <!-- Estado Verificación -->
+                    <div class="estado-verificacion" id="estadoVerificacion">
+                        <span class="icono-estado" id="iconoEstado">⏳</span>
+                        <span id="textoEstado">Esperando verificación...</span>
+                    </div>
+
+                    <!-- Imagen Procesada -->
+                    <div class="imagen-procesada">
+                        <span class="etiqueta"><i class="fas fa-image"></i> Imagen Procesada</span>
+                        <img id="imagenResultado" alt="Imagen procesada">
+                    </div>
+
+                    <!-- Compras Previas -->
+                    <div class="detalles-consulta">
+                        <h4><i class="fas fa-history"></i> Compras en últimas 24h</h4>
+                        <div id="listaCompras">
+                            <p class="texto-info">Cargando historial...</p>
+                        </div>
+                    </div>
+
+                    <!-- Botones Acción -->
+                    <div class="botones-accion">
+                        <button class="btn btn-exito" id="btnRegistrar" style="display:none">
+                            <i class="fas fa-check-circle"></i> Registrar Compra
+                        </button>
+                        <button class="btn btn-ver-historial" id="btnVerHistorial" style="display:none">
+                            <i class="fas fa-history"></i> Ver Historial Completo
+                        </button>
+                        <button class="btn btn-limpiar" id="btnLimpiarResultado">
+                            <i class="fas fa-undo"></i> Nuevo Análisis
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2: Historial -->
+        <div id="tab-historial" class="tab-content">
+            <div class="card">
+                <div class="historial-header">
+                    <h2><i class="fas fa-history"></i> Historial de Transacciones</h2>
+                    <div class="historial-filtros">
+                        <input type="text" id="filtroHistorial" placeholder="Buscar por placa..." class="input-filtro">
+                        <button class="btn btn-pequeno" id="btnRefrescarHistorial">
+                            <i class="fas fa-sync"></i> Refrescar
+                        </button>
+                        <button class="btn btn-pequeno btn-descargar" id="btnDescargarCSV">
+                            <i class="fas fa-download"></i> CSV
+                        </button>
+                    </div>
+                </div>
+                <div id="historialContainer" style="overflow-x:auto">
+                    <table class="tabla-historial" id="tablaHistorial">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Placa</th>
+                                <th>Estación</th>
+                                <th>Fecha/Hora</th>
+                                <th>Litros</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpoHistorial">
+                            <tr><td colspan="6" class="texto-info">Cargando historial...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 3: Estadísticas -->
+        <div id="tab-estadisticas" class="tab-content">
+            <div class="stats-grid">
+                <div class="card stat-card">
+                    <div class="stat-icon"><i class="fas fa-car"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-valor" id="totalPlacas">0</span>
+                        <span class="stat-etiqueta">Placas Únicas</span>
+                    </div>
+                </div>
+                <div class="card stat-card">
+                    <div class="stat-icon"><i class="fas fa-gas-pump"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-valor" id="totalLitros">0</span>
+                        <span class="stat-etiqueta">Litros Totales</span>
+                    </div>
+                </div>
+                <div class="card stat-card">
+                    <div class="stat-icon"><i class="fas fa-shopping-cart"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-valor" id="totalCompras">0</span>
+                        <span class="stat-etiqueta">Compras Totales</span>
+                    </div>
+                </div>
+                <div class="card stat-card">
+                    <div class="stat-icon"><i class="fas fa-clock"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-valor" id="compras24h">0</span>
+                        <span class="stat-etiqueta">Compras (24h)</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2><i class="fas fa-trophy"></i> Top 5 Placas con más Compras</h2>
+                <div id="topPlacasContainer">
+                    <p class="texto-info">Cargando estadísticas...</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2><i class="fas fa-calendar-alt"></i> Compras por Estación</h2>
+                <div id="estacionesContainer">
+                    <p class="texto-info">Cargando estadísticas...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 4: Búsqueda -->
+        <div id="tab-busqueda" class="tab-content">
+            <div class="card">
+                <h2><i class="fas fa-search"></i> Buscar por Placa</h2>
+                <div class="busqueda-container">
+                    <div class="busqueda-input-group">
+                        <input type="text" id="busquedaPlaca" placeholder="Ingrese placa (ej: ABC-123)" class="input-busqueda">
+                        <button class="btn btn-primario" id="btnBuscar">
+                            <i class="fas fa-search"></i> Buscar
+                        </button>
+                    </div>
+                    <div id="resultadoBusqueda">
+                        <p class="texto-info">Ingrese una placa para buscar su historial completo</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer>
+            <span><i class="far fa-copyright"></i> 2026 Las Palmas - Sistema de Control de Combustible</span>
+            <span>Versión 2.0</span>
+        </footer>
+    </div>
+
+    <script src="../static/js/script.js"></script>
+</body>
+</html>
