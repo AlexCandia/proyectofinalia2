@@ -49,7 +49,7 @@ def init_db():
     conn.close()
 
 def verificar_placa(placa):
-    """Consulta si la placa compró en las últimas 24 horas"""
+    """Consulta si la placa compro en las ultimas 24 horas"""
     conn = sqlite3.connect('base_datos.db')
     c = conn.cursor()
     
@@ -116,13 +116,13 @@ def obtener_historial_placa(placa):
     return resultados
 
 def obtener_estadisticas():
-    """Obtiene estadísticas del sistema"""
+    """Obtiene estadisticas del sistema"""
     conn = sqlite3.connect('base_datos.db')
     c = conn.cursor()
     
     stats = {}
     
-    # Total de placas únicas
+    # Total de placas unicas
     c.execute('SELECT COUNT(DISTINCT placa) FROM transacciones')
     stats['total_placas'] = c.fetchone()[0]
     
@@ -134,7 +134,7 @@ def obtener_estadisticas():
     c.execute('SELECT COUNT(*) FROM transacciones')
     stats['total_compras'] = c.fetchone()[0]
     
-    # Compras en últimas 24h
+    # Compras en ultimas 24h
     hace_24h = datetime.now() - timedelta(hours=24)
     c.execute('SELECT COUNT(*) FROM transacciones WHERE fecha_hora > ?', 
               (hace_24h.strftime('%Y-%m-%d %H:%M:%S'),))
@@ -150,7 +150,7 @@ def obtener_estadisticas():
     ''')
     stats['top_placas'] = [{'placa': row[0], 'total': row[1]} for row in c.fetchall()]
     
-    # Compras por estación
+    # Compras por estacion
     c.execute('''
         SELECT estacion, SUM(litros) as total_litros 
         FROM transacciones 
@@ -170,11 +170,11 @@ def index():
 @app.route('/procesar', methods=['POST'])
 def procesar_imagen():
     if 'imagen' not in request.files:
-        return jsonify({'error': 'No se envió imagen'}), 400
+        return jsonify({'error': 'No se envio imagen'}), 400
     
     file = request.files['imagen']
     if file.filename == '':
-        return jsonify({'error': 'Archivo vacío'}), 400
+        return jsonify({'error': 'Archivo vacio'}), 400
     
     # Guardar imagen
     filename = secure_filename(file.filename)
@@ -186,10 +186,10 @@ def procesar_imagen():
         img_base64 = base64.b64encode(f.read()).decode('utf-8')
     
     # ==========================================
-    # AQUÍ LLAMARÍAS A TU CNN PARA RECONOCER PLACA
+    # AQUi LLAMARiAS A TU CNN PARA RECONOCER PLACA
     # ==========================================
     
-    # SIMULACIÓN: placa aleatoria para demo
+    # SIMULACIoN: placa aleatoria para demo
     placas_ejemplo = ['ABC-123', 'XYZ-789', 'DEF-456', 'GHI-789', 'JKL-012']
     placa_detectada = random.choice(placas_ejemplo)
     
@@ -242,7 +242,7 @@ def api_historial():
 
 @app.route('/api/historial/placa/<placa>')
 def api_historial_placa(placa):
-    """API para obtener historial de una placa específica"""
+    """API para obtener historial de una placa especifica"""
     historial = obtener_historial_placa(placa)
     return jsonify([
         {
@@ -256,7 +256,7 @@ def api_historial_placa(placa):
 
 @app.route('/api/estadisticas')
 def api_estadisticas():
-    """API para obtener estadísticas"""
+    """API para obtener estadisticas"""
     return jsonify(obtener_estadisticas())
 
 if __name__ == '__main__':
