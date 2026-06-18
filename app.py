@@ -192,7 +192,7 @@ def procesar_imagen():
     # ==========================================
     
     # Intentar primero con CNN, luego con OCR si falla
-    placa_detectada = modo_leer(filepath, debug=False, usar_ocr=False)
+    placa_detectada = modo_leer(filepath, debug=False, usar_ocr=True)
     
     if not placa_detectada:
         # Fallback: intentar con OCR (Tesseract)
