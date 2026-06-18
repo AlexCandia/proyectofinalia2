@@ -52,24 +52,29 @@ class CNNPlaca:
         self.model = None
         
     def construir_modelo(self):
-        """Arquitectura CNN"""
+        """Arquitectura CNN
+        
+        NOTA: Con imagenes 28x28 solo se permiten 2 MaxPool(2x2).
+        Despues del 1er pool: 13x13, despues del 2do: 5x5.
+        Un 3er MaxPool colapsaria el tensor a 1x1 inutilizando Conv3.
+        """
         model = models.Sequential([
-            # Primera capa convolucional
-            layers.Conv2D(32, (3, 3), activation='relu', input_shape=self.input_shape),
+            # Primera capa convolucional: 28x28 -> 26x26 -> MaxPool -> 13x13
+            layers.Conv2D(32, (3, 3), activation='relu', padding='same',
+                          input_shape=self.input_shape),
             layers.BatchNormalization(),
             layers.MaxPooling2D((2, 2)),
             layers.Dropout(0.25),
             
-            # Segunda capa convolucional
-            layers.Conv2D(64, (3, 3), activation='relu'),
+            # Segunda capa convolucional: 13x13 -> 13x13 -> MaxPool -> 6x6
+            layers.Conv2D(64, (3, 3), activation='relu', padding='same'),
             layers.BatchNormalization(),
             layers.MaxPooling2D((2, 2)),
             layers.Dropout(0.25),
             
-            # Tercera capa convolucional
-            layers.Conv2D(128, (3, 3), activation='relu'),
+            # Tercera capa convolucional: 6x6 -> 6x6 (SIN MaxPool, mantiene espacio)
+            layers.Conv2D(128, (3, 3), activation='relu', padding='same'),
             layers.BatchNormalization(),
-            layers.MaxPooling2D((2, 2)),
             layers.Dropout(0.25),
             
             # Capas Fully Connected
@@ -113,17 +118,26 @@ class CNNPlaca:
         Y_oh = tf.keras.utils.to_categorical(Y, num_classes=self.num_classes)
         
         # Early stopping y reduccion de learning rate
+        # patience escalado para no cortar antes de las 200 epocas minimas
+        patience_stop = max(50, epocas // 4)
+        patience_lr   = max(20, epocas // 10)
         callbacks = [
             keras.callbacks.EarlyStopping(
                 monitor='val_loss',
-                patience=10,
+                patience=patience_stop,
                 restore_best_weights=True
             ),
             keras.callbacks.ReduceLROnPlateau(
                 monitor='val_loss',
                 factor=0.5,
-                patience=5,
+                patience=patience_lr,
                 min_lr=1e-7
+            ),
+            keras.callbacks.ModelCheckpoint(
+                "modelo_placa_cnn_best.keras",
+                monitor='val_loss',
+                save_best_only=True,
+                verbose=0
             )
         ]
         
@@ -142,13 +156,13 @@ class CNNPlaca:
         """Guarda el modelo en disco"""
         if self.model:
             self.model.save(ruta)
-            print(f"✓ Modelo CNN guardado en {ruta}")
+            print(f" Modelo CNN guardado en {ruta}")
     
     def cargar(self, ruta="modelo_placa_cnn.h5"):
         """Carga el modelo desde disco"""
         if os.path.exists(ruta):
             self.model = models.load_model(ruta)
-            print(f"✓ Modelo CNN cargado desde {ruta}")
+            print(f" Modelo CNN cargado desde {ruta}")
             return True
         else:
             print(f" No se encontro el modelo: {ruta}")
@@ -298,7 +312,7 @@ def detectar_region_placa_mejorado(gris, img_original=None, debug=False):
     candidatos = []
     for cnt in contornos:
         area = cv2.contourArea(cnt)
-        if area < 3000 or area > 100000:
+        if area < 1000  or area > 100000:
             continue
         
         rect = cv2.minAreaRect(cnt)
@@ -308,7 +322,7 @@ def detectar_region_placa_mejorado(gris, img_original=None, debug=False):
         
         # Relacion de aspecto para placa boliviana (~2.5:1 a 5:1)
         ratio = max(w, h) / min(w, h)
-        if 2.0 < ratio < 6.0:
+        if 1.5 < ratio < 7.0:
             # Calcular orientacion
             angulo = rect[2]
             if angulo > 45:
@@ -319,7 +333,7 @@ def detectar_region_placa_mejorado(gris, img_original=None, debug=False):
             candidatos.append((puntaje, cnt, rect))
     
     if not candidatos:
-        print("   No se detecto placa. Usando imagen completa.")
+        
         return gris
     
     # Ordenar por puntaje y tomar el mejor
@@ -442,36 +456,103 @@ class OCRTesseract:
     def reconocer_placa(region):
         """Reconoce la placa usando Tesseract OCR"""
         try:
-            # Preprocesar para Tesseract
-            region_proc = PreprocesadorImagen.preprocesar_para_tesseract(region)
+            alto, ancho = region.shape
+            if alto < 50 or ancho < 150:
+                factor = max(3, int(300 / ancho))
+                nuevo_ancho = ancho * factor
+                nuevo_alto = alto * factor
+                region = cv2.resize(region, (nuevo_ancho, nuevo_alto), interpolation=cv2.INTER_CUBIC)
+                print(f"    Imagen escalada para OCR: {region.shape}")
             
-            # Configurar Tesseract para reconocer texto en placas
-            config = r'--oem 3 --psm 8 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+            preprocesamientos = []
             
-            # Convertir a PIL Image
-            img_pil = Image.fromarray(region_proc)
+            # 1. Preprocesamiento estándar
+            proc1 = PreprocesadorImagen.preprocesar_para_tesseract(region)
+            preprocesamientos.append(proc1)
             
-            # Realizar OCR
-            texto = pytesseract.image_to_string(img_pil, config=config)
+            # 2. Solo CLAHE + umbral
+            clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
+            clahe_img = clahe.apply(region)
+            _, proc2 = cv2.threshold(clahe_img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            preprocesamientos.append(proc2)
             
-            # Limpiar texto
-            texto = texto.upper().replace(" ", "").replace("\n", "")
+            # 3. Imagen original con ecualización
+            eq = cv2.equalizeHist(region)
+            _, proc3 = cv2.threshold(eq, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            preprocesamientos.append(proc3)
             
-            # Buscar patron de placa (4 digitos + 3 letras)
-            patron = r'(\d{4})([A-Z]{3})'
-            match = re.search(patron, texto)
+            # 4. Invertir colores (por si la placa es oscura)
+            proc4 = cv2.bitwise_not(proc1)
+            preprocesamientos.append(proc4)
             
-            if match:
-                digitos, letras = match.groups()
-                return f"{digitos}-{letras}"
-            else:
-                # Intentar encontrar cualquier patron de 7 caracteres
-                patron2 = r'([A-Z0-9]{7})'
-                match2 = re.search(patron2, texto)
-                if match2:
-                    placa = match2.group(1)
-                    if len(placa) >= 7:
-                        return formatear_placa(placa[:7])
+            # 5. Filtro de mediana + umbral
+            median = cv2.medianBlur(region, 3)
+            _, proc5 = cv2.threshold(median, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            preprocesamientos.append(proc5)
+            
+            # Configuraciones de Tesseract
+            configs = [
+                r'--oem 3 --psm 8 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+                r'--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+                r'--oem 3 --psm 6 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+                r'--oem 3 --psm 13 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+            ]
+            
+            # Probar todas las combinaciones
+            resultados = []
+            for i, img_proc in enumerate(preprocesamientos[:3]):  # Usar solo los 3 primeros para velocidad
+                for j, config in enumerate(configs[:2]):  # Usar solo 2 configuraciones
+                    try:
+                        img_pil = Image.fromarray(img_proc)
+                        texto = pytesseract.image_to_string(img_pil, config=config)
+                        texto = texto.upper().replace(" ", "").replace("\n", "").replace("-", "")
+                        
+                        # Buscar patrón de placa (4 dígitos + 3 letras)
+                        patron = r'(\d{4})([A-Z]{3})'
+                        match = re.search(patron, texto)
+                        
+                        if match:
+                            digitos, letras = match.groups()
+                            placa = f"{digitos}-{letras}"
+                            resultados.append((placa, 7))
+                            print(f"    OCR intento {i+1}-{j+1}: {placa}")
+                        else:
+                            # Buscar cualquier combinación de 7 caracteres
+                            patron2 = r'([A-Z0-9]{7})'
+                            match2 = re.search(patron2, texto)
+                            if match2:
+                                placa = match2.group(1)
+                                if len(placa) >= 7:
+                                    placa_formateada = formatear_placa(placa[:7])
+                                    resultados.append((placa_formateada, 7))
+                                    print(f"    OCR intento {i+1}-{j+1}: {placa_formateada}")
+                    except Exception as e:
+                        continue
+            
+            # Si hay resultados, tomar el mejor
+            if resultados:
+                # Ordenar por longitud (priorizar 7 caracteres)
+                resultados.sort(key=lambda x: x[1], reverse=True)
+                mejor_placa = resultados[0][0]
+                print(f"   OCR seleccionado: {mejor_placa}")
+                return mejor_placa
+            
+            # Si todo falla, intentar con la imagen original
+            try:
+                config_final = r'--oem 3 --psm 8 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+                img_pil = Image.fromarray(region)
+                texto = pytesseract.image_to_string(img_pil, config=config_final)
+                texto = texto.upper().replace(" ", "").replace("\n", "").replace("-", "")
+                
+                patron = r'(\d{4})([A-Z]{3})'
+                match = re.search(patron, texto)
+                if match:
+                    digitos, letras = match.groups()
+                    placa = f"{digitos}-{letras}"
+                    print(f"   OCR (fallback): {placa}")
+                    return placa
+            except:
+                pass
             
             return None
             
@@ -518,6 +599,187 @@ def pedir_etiqueta(nombre_archivo, chars_detectados):
     print(f"  Chars detectados: {len(chars_detectados)}")
     texto = input("  ¿Que dice la placa? (ej: 2345ABC o 2345-ABC, Enter=saltar): ").strip()
     return texto
+
+def modo_entrenar_con_ocr(carpeta="pics", epocas=50, modelo_ruta="modelo_placa_cnn.h5"):
+    """Entrena el modelo CNN usando Tesseract OCR para generar etiquetas automaticamente"""
+    print("=" * 55)
+    print(f"  MODO ENTRENAMIENTO CON OCR — carpeta: {carpeta}/")
+    print("=" * 55)
+    
+    if not os.path.isdir(carpeta):
+        print(f"No existe la carpeta '{carpeta}/'")
+        sys.exit(1)
+    
+    # Buscar imagenes
+    imagenes = []
+    for ext in EXTENSIONES:
+        imagenes += glob.glob(os.path.join(carpeta, ext))
+    imagenes = sorted(set(imagenes))
+    
+    if not imagenes:
+        print(f"No hay imagenes en '{carpeta}/'")
+        sys.exit(1)
+    
+    print(f"Imagenes encontradas: {len(imagenes)}\n")
+    
+    CLASES = list("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    clase_idx = {c: i for i, c in enumerate(CLASES)}
+    
+    X_total, Y_total = [], []
+    procesadas = 0
+    fallos_ocr = 0
+    sin_caracteres = 0
+    
+    for ruta in imagenes:
+        nombre = os.path.basename(ruta)
+        
+        try:
+            img_color, img_gris = cargar_imagen(ruta)
+        except Exception as e:
+            print(f"  Error cargando {nombre}: {e}")
+            continue
+        
+        # Detectar region de la placa
+        region = detectar_region_placa_mejorado(img_gris, img_color, debug=False)
+        
+        # Verificar si se detecto una region valida
+        if region is None or region.size == 0:
+            print(f"  {nombre}: No se detecto region de placa, omitiendo.")
+            sin_caracteres += 1
+            continue
+        
+        # Usar OCR para leer la placa COMPLETA
+        print(f"  {nombre}: Leyendo mediante OCR...")
+        texto_placa = OCRTesseract.reconocer_placa(region)
+        
+        if not texto_placa:
+            # print(f"  {nombre}: OCR fallo, omitiendo imagen.")
+            fallos_ocr += 1
+            continue
+        else:
+            print(f"  {nombre}: detectado -> {texto_placa}")
+        
+        # Segmentar caracteres de la region de la placa
+        chars = segmentar_caracteres_mejorado(region, debug=False)
+        
+        if not chars or len(chars) < 4:
+            print(f"  {nombre}: Solo {len(chars) if chars else 0} caracteres segmentados, omitiendo.")
+            sin_caracteres += 1
+            continue
+        
+        # Limpiar texto de la placa
+        texto_limpio = texto_placa.replace("-", "").replace(" ", "").upper()
+        
+        # Verificar que el texto tenga al menos 7 caracteres
+        if len(texto_limpio) < 7:
+            print(f"  {nombre}: Texto muy corto: {texto_limpio}, omitiendo.")
+            sin_caracteres += 1
+            continue
+        
+        # Asociar cada caracter segmentado con su etiqueta
+        n_chars = min(len(chars), len(texto_limpio))
+        chars_validos_tmp = []
+        labels_validos_tmp = []
+        
+        for i in range(n_chars):
+            c = texto_limpio[i]
+            if c not in clase_idx:
+                print(f"  {nombre}: Caracter no soportado: {c}")
+                continue
+            chars_validos_tmp.append(chars[i])
+            labels_validos_tmp.append(clase_idx[c])
+        
+        if len(chars_validos_tmp) >= 7:
+            X_total.extend(chars_validos_tmp)
+            Y_total.extend(labels_validos_tmp)
+            procesadas += 1
+            print(f"  {nombre}: {len(chars_validos_tmp)} caracteres validos agregados.")
+        else:
+            print(f"  {nombre}: Solo {len(chars_validos_tmp)} caracteres validos, omitiendo.")
+    
+    print(f"\n  Placas procesadas: {procesadas}")
+    print(f"  Fallos de OCR: {fallos_ocr}")
+    print(f"  Sin caracteres suficientes: {sin_caracteres}")
+    print(f"  Muestras de chars: {len(X_total)}")
+    print(f"  Clases unicas encontradas: {len(set(Y_total))}")
+    
+    if len(X_total) < 10:
+        print("Muy pocas muestras. Se necesitan al menos 10 caracteres para entrenar.")
+        print("Revisa que las imagenes tengan placas visibles y legibles.")
+        sys.exit(1)
+    
+    # Convertir y normalizar
+    X = np.array(X_total, dtype=np.float32)
+    Y = np.array(Y_total, dtype=np.int32)
+    
+    # Normalizar todas las imagenes
+    X_limpio = []
+    for img in X:
+        if len(img.shape) == 3:
+            img = img.squeeze()
+        if img.shape != (28, 28):
+            img = cv2.resize(img, (28, 28))
+        X_limpio.append(img.flatten())
+    X = np.array(X_limpio, dtype=np.float32)
+    
+    # Aumentacion de datos
+    print("\n  Aplicando aumentacion de datos...")
+    X_aug, Y_aug = [X], [Y]
+    
+    # Ruido gaussiano (x2)
+    for _ in range(2):
+        ruido = X + np.random.normal(0, 0.04, X.shape)
+        X_aug.append(np.clip(ruido, 0, 1))
+        Y_aug.append(Y)
+    
+    # Rotacion ligera
+    for angulo in [-7, -3, 3, 7]:
+        X_rot = []
+        for img in X:
+            img_2d = img.reshape(28, 28)
+            M = cv2.getRotationMatrix2D((14, 14), angulo, 1.0)
+            rot = cv2.warpAffine(img_2d, M, (28, 28))
+            X_rot.append(rot.flatten())
+        X_aug.append(np.array(X_rot, dtype=np.float32))
+        Y_aug.append(Y)
+    
+    # Desplazamiento horizontal y vertical
+    for dx, dy in [(2, 0), (-2, 0), (0, 2), (0, -2)]:
+        X_shift = []
+        for img in X:
+            img_2d = img.reshape(28, 28)
+            M = np.float32([[1, 0, dx], [0, 1, dy]])
+            shifted = cv2.warpAffine(img_2d, M, (28, 28))
+            X_shift.append(shifted.flatten())
+        X_aug.append(np.array(X_shift, dtype=np.float32))
+        Y_aug.append(Y)
+    
+    # Variacion de brillo (oscurecer y aclarar)
+    for factor in [0.75, 0.85, 1.15, 1.25]:
+        X_aug.append(np.clip(X * factor, 0, 1))
+        Y_aug.append(Y)
+    
+    X = np.vstack(X_aug)
+    Y = np.concatenate(Y_aug)
+    print(f"  Total tras aumentacion: {len(X)} muestras")
+    
+    # Entrenar CNN
+    cnn = CNNPlaca()
+    
+    # Ofrecer fine-tuning si ya existe un modelo
+    if os.path.exists(modelo_ruta):
+        resp = input(f"\n  Ya existe {modelo_ruta}. ¿Continuar entrenando sobre el? (s/n): ").strip().lower()
+        if resp == "s":
+            cnn.cargar(modelo_ruta)
+        else:
+            cnn.construir_modelo()
+    else:
+        cnn.construir_modelo()
+    
+    print(f"\n  Entrenando {epocas} epocas...")
+    cnn.entrenar(X, Y, epocas=epocas)
+    cnn.guardar(modelo_ruta)
+    print("\nEntrenamiento completado.")
 
 def modo_entrenar(carpeta="pics", epocas=50, modelo_ruta="modelo_placa_cnn.h5"):
     """Entrena el modelo CNN con las imagenes de la carpeta"""
@@ -607,28 +869,65 @@ def modo_entrenar(carpeta="pics", epocas=50, modelo_ruta="modelo_placa_cnn.h5"):
     
     # Aumentacion de datos avanzada
     print("\n  Aplicando aumentacion de datos...")
+    print("\n  Aplicando aumentacion de datos...")
+    
+    # Primero, asegurar que todas las imágenes tengan la misma forma (28, 28)
+    X_limpio = []
+    for img in X:
+        if len(img.shape) == 3:
+            img = img.squeeze()  # Eliminar dimensión de canal
+        if img.shape != (28, 28):
+            img = cv2.resize(img, (28, 28))
+        X_limpio.append(img.flatten())
+    
+    X = np.array(X_limpio, dtype=np.float32)
+    print(f"  Forma normalizada de X: {X.shape}")
+    
     X_aug, Y_aug = [X], [Y]
     
     # Ruido gaussiano
+    print("  - Añadiendo ruido gaussiano...")
     for _ in range(2):
         ruido = X + np.random.normal(0, 0.03, X.shape)
         X_aug.append(np.clip(ruido, 0, 1))
         Y_aug.append(Y)
     
-    # Rotacion ligera
+    # Rotación ligera
+    print("  - Aplicando rotación...")
     for angulo in [-5, 5]:
         X_rot = []
         for img in X:
-            img_2d = img.reshape(28, 28)
+            # Asegurar que sea 2D
+            img_2d = img.reshape(28, 28) if len(img.shape) == 1 else img
+            if len(img_2d.shape) == 3:
+                img_2d = img_2d.squeeze()
+            
             M = cv2.getRotationMatrix2D((14, 14), angulo, 1.0)
             rot = cv2.warpAffine(img_2d, M, (28, 28))
             X_rot.append(rot.flatten())
-        X_aug.append(np.array(X_rot))
+        X_aug.append(np.array(X_rot, dtype=np.float32))
         Y_aug.append(Y)
     
+    # Desplazamiento horizontal y vertical
+    print("  - Aplicando desplazamiento...")
+    for dx, dy in [(2, 0), (-2, 0), (0, 2), (0, -2)]:
+        X_shift = []
+        for img in X:
+            img_2d = img.reshape(28, 28) if len(img.shape) == 1 else img
+            if len(img_2d.shape) == 3:
+                img_2d = img_2d.squeeze()
+            
+            M = np.float32([[1, 0, dx], [0, 1, dy]])
+            shifted = cv2.warpAffine(img_2d, M, (28, 28))
+            X_shift.append(shifted.flatten())
+        X_aug.append(np.array(X_shift, dtype=np.float32))
+        Y_aug.append(Y)
+    
+    # Combinar todos los datos
     X = np.vstack(X_aug)
     Y = np.concatenate(Y_aug)
     print(f"  Total tras aumentacion: {len(X)} muestras")
+    print(f"  Nueva forma de X: {X.shape}")
     
     # Crear y entrenar CNN
     cnn = CNNPlaca()
@@ -666,7 +965,6 @@ def modo_leer(ruta_imagen, modelo_ruta="modelo_placa_cnn.h5",
     
     if usar_ocr:
         # Usar Tesseract OCR
-        print("  Usando Tesseract OCR...")
         resultado = OCRTesseract.reconocer_placa(region)
         if resultado:
             print(f"\n PLACA RECONOCIDA (OCR): {resultado}\n")
@@ -675,7 +973,7 @@ def modo_leer(ruta_imagen, modelo_ruta="modelo_placa_cnn.h5",
     # Usar CNN
     if not os.path.exists(modelo_ruta):
         print(f" No existe el modelo '{modelo_ruta}'.")
-        print("  Primero entrena con: python3 lector_placas_bolivia_v2.py entrenar")
+        print("  Primero entrena con: python3 lector_cnn.py entrenar")
         return None
     
     # Segmentar caracteres
@@ -746,14 +1044,17 @@ def modo_batch(carpeta="pics", modelo_ruta="modelo_placa_cnn.h5", usar_ocr=False
 def ayuda():
     print("""
 Uso:
-  python3 lector_placas_bolivia_v2.py entrenar                    # entrena CNN con pics/
-  python3 lector_placas_bolivia_v2.py entrenar --epocas 100
-  python3 lector_placas_bolivia_v2.py leer foto.jpg              # lee con CNN
-  python3 lector_placas_bolivia_v2.py leer foto.jpg --ocr        # lee con Tesseract
-  python3 lector_placas_bolivia_v2.py leer foto.jpg --debug
-  python3 lector_placas_bolivia_v2.py batch                      # procesa todas las imagenes en pics/
+  python Lector_CNN.py entrenar                        # entrena CNN con pics/ (OCR activado por defecto)
+  python Lector_CNN.py entrenar --epocas 300           # especificar epocas (default: 200)
+  python Lector_CNN.py entrenar --no-ocr               # etiquetado manual sin OCR
+  python Lector_CNN.py leer foto.jpg                   # lee con CNN
+  python Lector_CNN.py leer foto.jpg --ocr             # lee con Tesseract OCR
+  python Lector_CNN.py leer foto.jpg --debug
+  python Lector_CNN.py batch                           # procesa todas las imagenes en pics/
+  python Lector_CNN.py batch --ocr                     # batch con Tesseract
 
-La carpeta pics/ debe tener fotos .png/.jpg/.jpeg de placas.
+La carpeta pics/ debe tener fotos .png/.jpg/.jpeg de placas bolivianas (DDDD-LLL).
+Necesitas al menos ~10 fotos con placas legibles para entrenar.
 """)
 
 if __name__ == "__main__":
@@ -766,11 +1067,17 @@ if __name__ == "__main__":
     comando = args[0].lower()
     
     if comando == "entrenar":
-        epocas = 50
+        epocas = 200  # minimo 200 epocas por defecto
+        # OCR es el modo por defecto; --no-ocr para etiquetado manual
+        usar_ocr = "--no-ocr" not in args
         if "--epocas" in args:
             idx = args.index("--epocas")
             epocas = int(args[idx+1])
-        modo_entrenar(carpeta="pics", epocas=epocas)
+        
+        if usar_ocr:
+            modo_entrenar_con_ocr(carpeta="pics", epocas=epocas)
+        else:
+            modo_entrenar(carpeta="pics", epocas=epocas)
     
     elif comando == "leer":
         if len(args) < 2:
