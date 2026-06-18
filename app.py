@@ -4,9 +4,11 @@ from datetime import datetime, timedelta
 import os
 from werkzeug.utils import secure_filename
 import base64
-import random
 import io
 import csv
+
+# Importar el lector de placas real
+from Lector_CNN import modo_leer
 
 app = Flask(__name__)
 app.config['UPLOAD_FOLDER'] = 'uploads'
@@ -186,12 +188,18 @@ def procesar_imagen():
         img_base64 = base64.b64encode(f.read()).decode('utf-8')
     
     # ==========================================
-    # AQUi LLAMARiAS A TU CNN PARA RECONOCER PLACA
+    # LECTOR REAL DE PLACA (CNN + OCR)
     # ==========================================
     
-    # SIMULACIoN: placa aleatoria para demo
-    placas_ejemplo = ['ABC-123', 'XYZ-789', 'DEF-456', 'GHI-789', 'JKL-012']
-    placa_detectada = random.choice(placas_ejemplo)
+    # Intentar primero con CNN, luego con OCR si falla
+    placa_detectada = modo_leer(filepath, debug=False, usar_ocr=False)
+    
+    if not placa_detectada:
+        # Fallback: intentar con OCR (Tesseract)
+        placa_detectada = modo_leer(filepath, debug=False, usar_ocr=True)
+    
+    if not placa_detectada:
+        return jsonify({'error': 'No se pudo detectar la placa en la imagen'}), 422
     
     # Consultar base de datos
     compras_previas = verificar_placa(placa_detectada)
